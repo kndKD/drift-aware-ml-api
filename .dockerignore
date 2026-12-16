@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+venv
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.coverage
+htmlcov
+# Models and logs are produced at image build / runtime, never
+# copied in from a developer machine.
+ml-api/models
+*.parquet
