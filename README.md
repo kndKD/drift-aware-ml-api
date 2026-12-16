@@ -62,14 +62,6 @@ python -m pytest -q
 - Prediction logging stores features, label, probability, and model
   version only. No personal data.
 
-## Status (Days 1–8)
-
-Day 1 skeleton · Day 2 Iris training + `/predict` · Day 3 synthetic
-churn + versioned registry · Day 4 prediction logging + reference
-data · Day 5 drift report · Day 6 reviewed retrain workflow ·
-Day 7 Docker + CI smoke + demo requests · Day 8 this wrap-up,
-architecture, changelog, and handover to Project 7.
-
 ## Measurable impact — pending, not claimed
 
 - Drift detection lead time: to be measured with a timed, deliberate
