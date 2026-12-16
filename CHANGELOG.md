@@ -1,11 +1,13 @@
 # Changelog
 All notable changes, generated from Conventional Commits.
 ## Features
+- complete drift-aware ML API (Days 2-8)
 - add changelog generator fallback
 - add FastAPI skeleton with health endpoint
 - add FastAPI skeleton with health endpoint
 
 ## Documentation
+- update CHANGELOG.md [skip ci]
 - update CHANGELOG.md [skip ci]
 - update CHANGELOG.md [skip ci]
 - add README
