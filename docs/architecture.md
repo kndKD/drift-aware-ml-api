@@ -3,35 +3,59 @@
 ```mermaid
 flowchart LR
     Client --> API[FastAPI ml-api/app.py]
-    API --> Model[Iris / Churn model]
-    API --> Log[prediction log (parquet)]
-    Log --> Drift[Evidently drift monitor]
+    API --> Iris[Iris model]
+    API --> Registry[Churn registry versions]
+    API --> Log[prediction log JSONL]
+    Train[train.py / train_churn.py] --> Reference[reference data]
+    Log --> Drift[drift_monitor.py PSI]
+    Reference --> Drift
     Drift --> Report[GET /drift-report]
-    Drift --> Retrain[GitHub Actions retrain workflow]
-    Retrain --> Review[human review]
-    Review --> Model
+    Drift -. offline .-> Evidently[Evidently HTML report]
+    Report --> Proposal[retrain recommended]
+    Proposal --> Workflow[GitHub Actions retrain.yml]
+    Workflow --> Gate[retrain.py accuracy gate]
+    Gate --> PR[pull request]
+    PR --> Review[human review + merge]
+    Review --> Iris
+    Review --> Registry
 ```
 
 ## Components
 
-- `ml-api/app.py` — FastAPI: `GET /health`, `POST /predict`,
-  `GET /drift-report`. Prediction logging to a local append-only
-  parquet file (Iris/Churn features only, no personal data).
-- `ml-api/train.py` (Day 2) — train Iris (then Churn), save model +
-  `reference_data.parquet` (the training distribution Evidently
-  compares against).
-- `ml-api/drift_monitor.py` (Day 5) — Evidently AI: compare recent
-  logged inputs vs reference; drift score + per-feature drift table.
-- `.github/workflows/retrain.yml` (Day 6) — `workflow_dispatch`
-  retrain: re-run training, evaluate, open a PR with the new model
-  only if accuracy on a held-out set does not drop.
+- `ml-api/app.py` — FastAPI service: `/health`, `/predict`,
+  `/predict/churn`, `/models`, `/prediction-log/summary`,
+  `/drift-report`. Honest 501s before training, 409 before enough
+  logged rows for a drift score.
+- `ml-api/train.py` — Iris logistic-regression pipeline,
+  deterministic stratified 105/45 split, model + metadata +
+  training-split reference data.
+- `ml-api/train_churn.py` + `ml-api/registry.py` — synthetic churn
+  model registered as versioned `models/churn/v<N>/` folders;
+  registering never overwrites a version.
+- `ml-api/prediction_log.py` — append-only JSONL prediction log and
+  reference-data save/load (features, label, probability, model
+  version; no personal data). JSONL, not parquet, so the log adds
+  no dependency; Evidently reads the rows directly.
+- `ml-api/drift_monitor.py` — stdlib per-feature PSI scoring for
+  the API and CLI (exit 0 no drift / 3 drift / 2 not enough data),
+  plus lazy Evidently `DataDriftPreset` HTML for humans.
+- `ml-api/retrain.py` + `.github/workflows/retrain.yml` — reviewed
+  retraining: human dispatch, held-out accuracy gate, PR only on
+  approval, human merge. No auto-merge, no auto-deploy.
+- `Dockerfile` — runtime-only image (Evidently/pandas excluded),
+  trains both models at build, non-root, `$PORT`, `/health`
+  healthcheck. CI builds it and smoke-tests the live container.
 
 ## Decisions
 
 - **FastAPI, not Flask**, for this service: async + automatic
   request validation fit a prediction API better.
 - **Drift triggers a proposal, not a swap.** A retrained model is
-  reviewed before it replaces the old one — a silent swap would hide
-  a bad retrain.
-- **Free tier only.** Local + Docker first; Hugging Face Spaces or
-  Render free tier for a demo link. No paid hosting.
+  reviewed before it replaces the old one — a silent swap would
+  hide a bad retrain.
+- **Stdlib scoring, heavy reporting offline.** The request path
+  never imports pandas; Evidently is the human reporting layer.
+- **Synthetic churn, labelled everywhere.** Zero budget and no real
+  churn dataset; the label travels with every artefact.
+- **Free tier only.** Local + Docker first; no paid hosting, and no
+  live-demo URL is claimed until a deploy actually answers.
