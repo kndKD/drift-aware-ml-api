@@ -33,6 +33,7 @@ def test_dockerfile_runs_non_root_with_healthcheck():
     assert "USER appuser" in dockerfile
     assert "HEALTHCHECK" in dockerfile
     assert "/health" in dockerfile
+    assert "CMD-SHELL" not in dockerfile
     assert "EXPOSE 8000" in dockerfile
 
 
