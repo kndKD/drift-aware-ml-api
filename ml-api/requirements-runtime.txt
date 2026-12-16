@@ -1,0 +1,7 @@
+# What the serving image needs. Evidently + pandas live in
+# requirements.txt for the offline HTML drift report only; the API
+# scores drift with stdlib PSI (drift_monitor.py) and never imports
+# them on the request path.
+fastapi==0.115.6
+uvicorn==0.34.0
+scikit-learn==1.9.1

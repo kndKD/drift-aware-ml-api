@@ -1,2 +1,7 @@
 fastapi==0.115.6
 uvicorn==0.34.0
+scikit-learn==1.9.1
+evidently==0.7.23
+# evidently 0.7.23 imports a pandas helper removed in pandas 3.x;
+# pin the last 2.x line it works with (verified 13 Dec 2026).
+pandas==2.3.3
