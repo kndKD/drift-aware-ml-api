@@ -1,0 +1,160 @@
+name: Retrain (reviewed)
+
+# Day 6: drift recommends, a human dispatches, the gate decides, a
+# human merges. This workflow never merges or deploys a model: the
+# best outcome is a pull request carrying the candidate model and the
+# gate decision that approved it for review.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model to retrain
+        type: choice
+        options: [iris, churn]
+        required: true
+      require_drift:
+        description: >-
+          Require a committed Day 5 drift report recommending a
+          retrain (path below). Leave off for a manual retrain.
+        type: boolean
+        default: false
+      drift_report_path:
+        description: Path to a drift report JSON in the repo (if required)
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: retrain-${{ inputs.model }}
+  cancel-in-progress: false
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Only what training needs. Evidently/pandas (Day 5 reporting)
+      # are ~1 GB and play no part in retraining, so they stay out.
+      # Keep this pin in step with ml-api/requirements.txt.
+      - name: Install training dependencies
+        run: pip install "scikit-learn==1.9.1"
+
+      - name: Preserve incumbent metadata before retraining
+        id: incumbent
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/retrain
+          if [ "${{ inputs.model }}" = "iris" ]; then
+            src="ml-api/models/iris_metadata.json"
+          else
+            # Latest registered churn version, if any (Day 3 registry).
+            src="$(ls -d ml-api/models/churn/v*/metadata.json 2>/dev/null \
+              | sort -V | tail -n 1 || true)"
+          fi
+          if [ -n "${src}" ] && [ -f "${src}" ]; then
+            cp "${src}" /tmp/retrain/incumbent_metadata.json
+            echo "path=/tmp/retrain/incumbent_metadata.json" >> "$GITHUB_OUTPUT"
+            echo "Incumbent metadata: ${src}"
+          else
+            echo "path=" >> "$GITHUB_OUTPUT"
+            echo "No incumbent metadata found; candidate is the first model."
+          fi
+
+      - name: Retrain candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.model }}" = "iris" ]; then
+            python ml-api/train.py | tee /tmp/retrain/candidate_metadata.json
+          else
+            python ml-api/train_churn.py | tee /tmp/retrain/candidate_metadata.json
+          fi
+
+      - name: Gate candidate against incumbent
+        id: gate
+        shell: bash
+        run: |
+          set -uo pipefail
+          args=(--model "${{ inputs.model }}"
+                --candidate-metadata /tmp/retrain/candidate_metadata.json
+                --output /tmp/retrain/decision.json)
+          if [ -n "${{ steps.incumbent.outputs.path }}" ]; then
+            args+=(--incumbent-metadata "${{ steps.incumbent.outputs.path }}")
+          fi
+          if [ "${{ inputs.require_drift }}" = "true" ]; then
+            args+=(--require-drift)
+            if [ -n "${{ inputs.drift_report_path }}" ]; then
+              args+=(--drift-report "${{ inputs.drift_report_path }}")
+            fi
+          fi
+          python ml-api/retrain.py "${args[@]}"
+          code=$?
+          echo "exit_code=${code}" >> "$GITHUB_OUTPUT"
+          if [ -f /tmp/retrain/decision.json ]; then
+            {
+              echo "## Retrain gate: ${{ inputs.model }}"
+              echo
+              echo '```json'
+              cat /tmp/retrain/decision.json
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # 0 = approved for PR, 4 = gate rejected (handled below,
+          # no PR), anything else is a real failure.
+          if [ "${code}" -ne 0 ] && [ "${code}" -ne 4 ]; then
+            exit "${code}"
+          fi
+
+      - name: Open pull request for human review
+        if: steps.gate.outputs.exit_code == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch="retrain/${{ inputs.model }}-${{ github.run_id }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${branch}"
+          git add ml-api/models
+          if git diff --cached --quiet; then
+            echo "Candidate is identical to the incumbent; no PR needed."
+            exit 0
+          fi
+          git commit -m "feat(ml): retrain ${{ inputs.model }} model (gate-approved)"
+          git push origin "${branch}"
+          {
+            echo "Retrained **${{ inputs.model }}** candidate, approved by"
+            echo "the Day 6 gate for human review. Nothing is merged or"
+            echo "deployed automatically."
+            echo
+            echo '```json'
+            cat /tmp/retrain/decision.json
+            echo '```'
+            echo
+            echo "Check before merging: held-out accuracy and rows,"
+            echo "feature list, and the synthetic label (churn data is"
+            echo "synthetic; its metrics describe that distribution only)."
+          } > /tmp/retrain/pr-body.md
+          gh pr create \
+            --title "Retrain ${{ inputs.model }} model (review before merge)" \
+            --body-file /tmp/retrain/pr-body.md \
+            --base "${{ github.ref_name }}" \
+            --head "${branch}"
+
+      - name: Report gate rejection (no PR opened)
+        if: steps.gate.outputs.exit_code == '4'
+        shell: bash
+        run: |
+          echo "::warning::Retrain gate rejected the candidate; incumbent kept, no PR opened. See the step summary for the decision."
+          cat /tmp/retrain/decision.json

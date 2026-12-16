@@ -52,3 +52,20 @@ jobs:
           git add CHANGELOG.md
           git diff --cached --quiet || git commit -m "docs: update CHANGELOG.md [skip ci]"
           git push || true
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image (trains both models at build time)
+        run: docker build -t drift-aware-ml-api:ci .
+      - name: Smoke test the running container
+        run: |
+          docker run -d --name drift-api -p 8000:8000 drift-aware-ml-api:ci
+          for i in $(seq 1 30); do
+            if curl -fs http://localhost:8000/health; then break; fi
+            sleep 2
+          done
+          curl -fs http://localhost:8000/health
+          python scripts/demo_requests.py --seed 20
+          docker rm -f drift-api
